@@ -1,0 +1,16 @@
+name = "hospedaje"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+
+# La interfaz (carpeta public/) se sirve como archivos estáticos.
+# El código del Worker solo se ejecuta para las rutas /api/...
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# Base de datos D1. Reemplaza el id por el que te muestra: npx wrangler d1 create hospedaje
+[[d1_databases]]
+binding = "DB"
+database_name = "hospedaje"
+database_id = "b175e346-26b6-4401-9456-925e4e782710"

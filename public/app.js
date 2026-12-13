@@ -1,0 +1,347 @@
+'use strict';
+(function () {
+  const app = document.getElementById('app');
+  const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+  const pad = (n) => String(n).padStart(2, '0');
+
+  // ---------- utilidades ----------
+  // Construye elementos sin innerHTML: todo texto entra como texto, nunca como HTML.
+  function h(tag, props, ...hijos) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === false || v == null) continue;
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const hijo of hijos.flat()) {
+      if (hijo == null || hijo === false) continue;
+      el.append(hijo.nodeType ? hijo : document.createTextNode(String(hijo)));
+    }
+    return el;
+  }
+
+  const soles = (centimos) =>
+    'S/ ' + (centimos / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fechaCorta = (iso) => iso.split('-').reverse().join('/');
+  function fechaLarga(iso) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('es-PE', {
+      weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+    });
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  const ir = (hash) => { location.hash = hash; };
+
+  let autenticado = null;
+
+  async function api(ruta, opc) {
+    const o = opc || {};
+    const r = await fetch(ruta, {
+      method: o.method || 'GET',
+      headers: o.body ? { 'Content-Type': 'application/json' } : undefined,
+      body: o.body ? JSON.stringify(o.body) : undefined,
+      credentials: 'same-origin',
+    });
+    let datos = null;
+    try { datos = await r.json(); } catch { /* sin cuerpo */ }
+    if (r.status === 401 && ruta !== '/api/login') autenticado = false;
+    if (!r.ok) {
+      const e = new Error((datos && datos.error) || 'No se pudo completar la acción');
+      e.estado = r.status;
+      e.datos = datos || {};
+      throw e;
+    }
+    return datos;
+  }
+
+  // ---------- pantallas ----------
+  function vistaLogin() {
+    const mensaje = h('div', { class: 'mensaje error', role: 'alert' });
+    const clave = h('input', { type: 'password', id: 'clave', autocomplete: 'current-password', required: true });
+    const boton = h('button', { class: 'boton', type: 'submit' }, 'Entrar');
+    const form = h('form', {
+      onsubmit: async (ev) => {
+        ev.preventDefault();
+        boton.disabled = true;
+        mensaje.textContent = '';
+        try {
+          await api('/api/login', { method: 'POST', body: { clave: clave.value } });
+          autenticado = true;
+          location.hash = '#/';
+          render();
+        } catch (e) {
+          mensaje.textContent = e.message;
+          boton.disabled = false;
+        }
+      },
+    }, h('label', { class: 'campo', for: 'clave' }, 'Clave de acceso', clave), mensaje, boton);
+    return h('section', { class: 'pantalla acceso' }, h('h1', {}, 'Hospedaje'), form);
+  }
+
+  async function vistaInicio() {
+    const e = await api('/api/estado');
+    return h('section', { class: 'pantalla' },
+      h('div', {}, h('div', { class: 'fecha' }, fechaLarga(e.hoy)), h('h1', {}, 'Habitaciones hoy')),
+      h('div', { class: 'resumen' }, h('span', {}, 'Habitaciones ocupadas'), h('b', {}, `${e.ocupadas}/${e.total}`)),
+      h('div', { class: 'rejilla' }, e.habitaciones.map((c) =>
+        h('button', {
+          type: 'button',
+          class: 'cuarto ' + (c.ocupada ? 'ocupado' : 'libre'),
+          'aria-label': `Habitación ${c.numero}, ${c.ocupada ? 'ocupada' : 'libre'} hoy`,
+          onclick: () => ir('#/hab/' + encodeURIComponent(c.numero)),
+        }, c.numero))),
+      h('button', { type: 'button', class: 'boton-secundario empuja', onclick: () => ir('#/ingresos') }, 'Ver ingresos'),
+      h('button', {
+        type: 'button', class: 'salir',
+        onclick: async () => {
+          try { await api('/api/logout', { method: 'POST' }); } catch { /* da igual */ }
+          autenticado = false;
+          render();
+        },
+      }, 'Cerrar sesión'));
+  }
+
+  async function vistaCalendario(numero) {
+    const est = await api('/api/estado');
+    if (!est.habitaciones.some((c) => c.numero === numero)) { ir('#/'); return h('div'); }
+    const hoy = est.hoy;
+    const [y0, m0] = hoy.split('-').map(Number);
+    let salto = 0;
+    let ocupados = new Set();
+    const marcados = new Set();
+    let monto = '';
+    let enviando = false;
+
+    const tarjeta = h('div', { class: 'tarjeta' });
+    const cantidad = h('b', {}, '0');
+    const mensaje = h('div', { class: 'mensaje', role: 'status' });
+    const entrada = h('input', {
+      type: 'text', inputmode: 'decimal', id: 'monto', placeholder: '0.00', autocomplete: 'off',
+      oninput: () => { monto = entrada.value; mensaje.textContent = ''; actualizar(); },
+    });
+    const boton = h('button', { class: 'boton', type: 'button', disabled: true, onclick: registrar }, 'Registrar');
+
+    const valorMonto = () => Number(monto.replace(',', '.'));
+    function actualizar() {
+      cantidad.textContent = String(marcados.size);
+      const v = valorMonto();
+      boton.disabled = enviando || !(marcados.size > 0 && Number.isFinite(v) && v > 0);
+    }
+    const clave = () => new Date(Date.UTC(y0, m0 - 1 + salto, 1)).toISOString().slice(0, 7);
+
+    function pintar() {
+      const base = new Date(Date.UTC(y0, m0 - 1 + salto, 1));
+      const a = base.getUTCFullYear();
+      const m = base.getUTCMonth();
+      const total = new Date(Date.UTC(a, m + 1, 0)).getUTCDate();
+      const vacias = (base.getUTCDay() + 6) % 7;
+      const celdas = [];
+      for (let i = 0; i < vacias; i++) celdas.push(h('span', { class: 'dia vacio', 'aria-hidden': 'true' }));
+      for (let n = 1; n <= total; n++) {
+        const f = `${a}-${pad(m + 1)}-${pad(n)}`;
+        const oc = ocupados.has(f);
+        const sel = marcados.has(f);
+        celdas.push(h('button', {
+          type: 'button',
+          class: 'dia' + (oc ? ' ocupado' : sel ? ' marcado' : '') + (f === hoy ? ' hoy' : ''),
+          disabled: oc,
+          'aria-pressed': oc ? null : String(sel),
+          'aria-label': `${n} de ${MESES[m]}${oc ? ', ocupado' : ''}`,
+          onclick: () => {
+            if (marcados.has(f)) marcados.delete(f); else marcados.add(f);
+            mensaje.textContent = '';
+            mensaje.className = 'mensaje';
+            pintar();
+          },
+        }, String(n)));
+      }
+      tarjeta.replaceChildren(
+        h('div', { class: 'mes-fila' },
+          h('button', { type: 'button', class: 'flecha', 'aria-label': 'Mes anterior', onclick: () => { salto -= 1; cargar(); } }, '‹'),
+          h('b', {}, `${MESES[m]} ${a}`),
+          h('button', { type: 'button', class: 'flecha', 'aria-label': 'Mes siguiente', onclick: () => { salto += 1; cargar(); } }, '›')),
+        h('div', { class: 'semana', 'aria-hidden': 'true' }, ['Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'Sá', 'Do'].map((d) => h('span', {}, d))),
+        h('div', { class: 'dias' }, celdas));
+      actualizar();
+    }
+
+    async function cargar() {
+      try {
+        const r = await api(`/api/dias?habitacion=${encodeURIComponent(numero)}&mes=${clave()}`);
+        ocupados = new Set(r.dias);
+        for (const f of ocupados) marcados.delete(f);
+      } catch (e) {
+        if (e.estado === 401) return render();
+        mensaje.className = 'mensaje error';
+        mensaje.textContent = e.message;
+      }
+      pintar();
+    }
+
+    async function registrar() {
+      enviando = true;
+      actualizar();
+      const dias = [...marcados].sort();
+      const v = valorMonto();
+      try {
+        await api('/api/pagos', { method: 'POST', body: { habitacion: numero, dias, monto: v } });
+        marcados.clear();
+        monto = '';
+        entrada.value = '';
+        mensaje.className = 'mensaje';
+        mensaje.textContent = `Registrado: ${dias.length} ${dias.length === 1 ? 'día' : 'días'} por ${soles(Math.round(v * 100))}`;
+      } catch (e) {
+        if (e.estado === 401) return render();
+        mensaje.className = 'mensaje error';
+        mensaje.textContent = e.estado === 409
+          ? 'Alguno de esos días ya estaba ocupado. Revisa el calendario y vuelve a intentar.'
+          : e.message;
+      }
+      enviando = false;
+      await cargar();
+    }
+
+    await cargar();
+    return h('section', { class: 'pantalla' },
+      h('button', { type: 'button', class: 'atras', onclick: () => ir('#/') }, '← Volver'),
+      h('h1', {}, `Habitación ${numero}`),
+      tarjeta,
+      h('div', { class: 'contador' }, h('span', {}, 'Días seleccionados'), cantidad),
+      h('label', { class: 'campo', for: 'monto' }, 'Monto total por esos días (S/)', entrada),
+      mensaje,
+      boton);
+  }
+
+  let periodo = null; // "AAAA-MM" elegido en ingresos; se conserva al refrescar
+
+  async function vistaIngresos() {
+    const est = await api('/api/estado');
+    if (!periodo) periodo = est.hoy.slice(0, 7);
+    const [anio, mes] = periodo.split('-');
+    const datos = await api('/api/pagos?mes=' + periodo);
+
+    const anioHoy = Number(est.hoy.slice(0, 4));
+    const anios = new Set([anioHoy - 1, anioHoy, anioHoy + 1, Number(anio)]);
+    const selMes = h('select', { id: 'sel-mes', onchange: cambiar },
+      MESES.map((n, i) => h('option', { value: pad(i + 1), selected: pad(i + 1) === mes }, n)));
+    const selAnio = h('select', { id: 'sel-anio', onchange: cambiar },
+      [...anios].sort().map((a) => h('option', { value: String(a), selected: String(a) === anio }, String(a))));
+    function cambiar() { periodo = `${selAnio.value}-${selMes.value}`; render(); }
+
+    return h('section', { class: 'pantalla' },
+      h('button', { type: 'button', class: 'atras', onclick: () => ir('#/') }, '← Volver'),
+      h('h1', {}, 'Ingresos del mes'),
+      h('div', { class: 'selectores' },
+        h('label', { for: 'sel-mes' }, 'Mes', selMes),
+        h('label', { for: 'sel-anio' }, 'Año', selAnio)),
+      h('div', { class: 'total' }, h('span', {}, 'Total del mes'), h('b', {}, soles(datos.total_centimos))),
+      h('div', { class: 'cabecera-lista' }, h('span', {}, 'Habitación y fecha'), h('span', {}, 'Monto')),
+      h('div', { class: 'lista' },
+        datos.pagos.length === 0
+          ? h('div', { class: 'vacio-lista' }, 'No hay pagos registrados en este mes.')
+          : datos.pagos.map((p) => h('button', { type: 'button', class: 'fila', onclick: () => ir('#/pago/' + p.id) },
+            h('span', { class: 'izq' }, `Habitación ${p.habitacion}`, h('small', {}, fechaCorta(p.fecha_registro))),
+            h('span', { class: 'der' }, h('b', {}, soles(p.monto_centimos)), h('span', { 'aria-hidden': 'true' }, '›'))))));
+  }
+
+  async function vistaPago(id) {
+    let p;
+    try {
+      p = await api('/api/pagos/' + id);
+    } catch (e) {
+      if (e.estado === 404) { ir('#/ingresos'); return h('div'); }
+      throw e;
+    }
+    const mensaje = h('div', { class: 'mensaje error', role: 'alert' });
+    const zona = h('div', { class: 'empuja' });
+
+    function botonEliminar() {
+      zona.replaceChildren(h('button', { type: 'button', class: 'boton peligro', style: null, onclick: confirmar, 'data-accion': 'eliminar' }, 'Eliminar pago'));
+    }
+    function confirmar() {
+      const si = h('button', { type: 'button', class: 'si', onclick: eliminar }, 'Sí, eliminar');
+      zona.replaceChildren(h('div', { class: 'confirmar', role: 'alert' },
+        h('b', {}, '¿Eliminar este pago?'),
+        h('p', {}, `Habitación ${p.habitacion} · ${soles(p.monto_centimos)}. Se liberarán los días que cubre este pago.`),
+        h('div', { class: 'dos' }, h('button', { type: 'button', class: 'cancelar', onclick: botonEliminar }, 'Cancelar'), si)));
+    }
+    async function eliminar() {
+      try {
+        await api('/api/pagos/' + p.id, { method: 'DELETE' });
+        ir('#/ingresos');
+      } catch (e) {
+        if (e.estado === 404) return ir('#/ingresos');
+        if (e.estado === 401) return render();
+        mensaje.textContent = e.message;
+        botonEliminar();
+      }
+    }
+    botonEliminar();
+
+    return h('section', { class: 'pantalla' },
+      h('button', { type: 'button', class: 'atras', onclick: () => ir('#/ingresos') }, '← Volver a ingresos'),
+      h('h1', {}, 'Detalle del pago'),
+      h('div', { class: 'datos' },
+        h('div', {}, h('span', {}, 'Habitación'), h('b', {}, p.habitacion)),
+        h('div', {}, h('span', {}, 'Fecha de registro'), h('b', {}, fechaCorta(p.fecha_registro))),
+        h('div', {}, h('span', {}, 'Monto'), h('b', {}, soles(p.monto_centimos)))),
+      h('div', { class: 'subtitulo' }, `Días que cubre (${p.dias.length})`),
+      h('div', { class: 'chips' }, p.dias.map((d) => h('span', {}, fechaCorta(d)))),
+      mensaje,
+      zona);
+  }
+
+  function vistaError(texto) {
+    return h('section', { class: 'pantalla' },
+      h('p', { class: 'centrado' }, texto),
+      h('button', { type: 'button', class: 'boton', onclick: render }, 'Reintentar'));
+  }
+
+  // ---------- navegación ----------
+  let version = 0;
+  async function render() {
+    const mia = ++version;
+    let el;
+    try {
+      if (autenticado === null) {
+        try { await api('/api/sesion'); autenticado = true; } catch (e) { if (e.estado !== 401) throw e; }
+      }
+      if (!autenticado) {
+        el = vistaLogin();
+      } else {
+        const partes = location.hash.replace(/^#\/?/, '').split('/');
+        if (partes[0] === 'hab' && partes[1]) el = await vistaCalendario(decodeURIComponent(partes[1]));
+        else if (partes[0] === 'ingresos') el = await vistaIngresos();
+        else if (partes[0] === 'pago' && /^\d+$/.test(partes[1] || '')) el = await vistaPago(Number(partes[1]));
+        else el = await vistaInicio();
+      }
+    } catch (e) {
+      el = e.estado === 401 ? vistaLogin() : vistaError(e.estado ? e.message : 'No hay conexión con el servidor.');
+    }
+    if (mia !== version) return;
+    app.replaceChildren(el);
+    window.scrollTo(0, 0);
+    const foco = app.querySelector('input');
+    if (foco && !autenticado) foco.focus();
+  }
+
+  // Si el servidor estaba dormido, avisa en vez de dejar la pantalla en blanco.
+  setTimeout(() => {
+    const c = document.getElementById('cargando');
+    if (c) c.textContent = 'Despertando el servidor… puede tardar hasta un minuto la primera vez.';
+  }, 4000);
+
+  window.addEventListener('hashchange', render);
+
+  // Así lo que anote una persona aparece en el celular de la otra sin recargar.
+  function refrescarSiCorresponde() {
+    if (document.hidden || !autenticado) return;
+    const sitio = location.hash.replace(/^#\/?/, '').split('/')[0];
+    if (sitio === '' || sitio === 'ingresos') render();
+  }
+  setInterval(refrescarSiCorresponde, 30000);
+  document.addEventListener('visibilitychange', refrescarSiCorresponde);
+
+  render();
+})();

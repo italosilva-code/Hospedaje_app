@@ -1,0 +1,224 @@
+// Pruebas del Worker: arrancan "wrangler dev" en local (con una base D1 de prueba temporal) y le hacen peticiones reales.
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const HOY = '2026-12-05';
+const PUERTO = 8799;
+const BASE = `http://127.0.0.1:${PUERTO}`;
+let proceso;
+let carpeta;
+
+before(async () => {
+  carpeta = mkdtempSync(join(tmpdir(), 'hospedaje-d1-'));
+  proceso = spawn(
+    'npx',
+    ['wrangler', 'dev', '--local', '--port', String(PUERTO), '--ip', '127.0.0.1', '--persist-to', carpeta,
+      '--var', 'APP_PASSWORD:secreta1', '--var', `HOY_PRUEBA:${HOY}`, '--var', 'PERMITIR_VACIAR:1'],
+    { cwd: new URL('..', import.meta.url).pathname, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  let log = '';
+  proceso.stdout.on('data', (d) => { log += d; });
+  proceso.stderr.on('data', (d) => { log += d; });
+  const limite = Date.now() + 180000;
+  while (Date.now() < limite) {
+    try { if ((await fetch(BASE + '/api/salud')).ok) return; } catch { /* aún arrancando */ }
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  throw new Error('wrangler dev no arrancó:\n' + log.slice(-2000));
+});
+
+after(() => {
+  if (proceso) proceso.kill('SIGTERM');
+  if (carpeta) rmSync(carpeta, { recursive: true, force: true });
+});
+
+async function iniciar() {
+  await fetch(BASE + '/api/_vaciar', { method: 'POST' }); // cada prueba empieza con la base vacía
+  let cookie = '';
+  async function pedir(metodo, ruta, cuerpo, extra = {}) {
+    const r = await fetch(BASE + ruta, {
+      method: metodo,
+      headers: { ...(cuerpo ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}), ...extra },
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    });
+    const set = r.headers.get('set-cookie');
+    if (set && !/Max-Age=0/.test(set)) cookie = set.split(';')[0];
+    let datos = null;
+    try { datos = await r.json(); } catch { /* sin cuerpo */ }
+    return { estado: r.status, datos, cabeceras: r.headers };
+  }
+  const entrar = () => pedir('POST', '/api/login', { clave: 'secreta1' });
+  return { pedir, entrar };
+}
+
+{
+  const nombre = (t) => t;
+
+  test(nombre('sin sesión no se puede leer ni escribir'), async () => {
+    const t = await iniciar();
+    assert.equal((await t.pedir('GET', '/api/estado')).estado, 401);
+    assert.equal((await t.pedir('POST', '/api/pagos', { habitacion: '3', dias: [HOY], monto: 40 })).estado, 401);
+    assert.equal((await t.pedir('DELETE', '/api/pagos/1')).estado, 401);
+  });
+
+  test(nombre('login: clave incorrecta rechazada, correcta crea cookie HttpOnly'), async () => {
+    const t = await iniciar();
+    assert.equal((await t.pedir('POST', '/api/login', { clave: 'mala' })).estado, 401);
+    const r = await t.entrar();
+    assert.equal(r.estado, 200);
+    assert.match(r.cabeceras.get('set-cookie'), /HttpOnly/);
+    assert.match(r.cabeceras.get('set-cookie'), /SameSite=Strict/);
+    assert.equal((await t.pedir('GET', '/api/sesion')).estado, 200);
+  });
+
+  test(nombre('tras 5 claves malas se bloquea el login'), async () => {
+    const t = await iniciar();
+    for (let i = 0; i < 5; i++) assert.equal((await t.pedir('POST', '/api/login', { clave: 'x' + i })).estado, 401);
+    assert.equal((await t.pedir('POST', '/api/login', { clave: 'secreta1' })).estado, 429);
+  });
+
+  test(nombre('estado inicial: 11 habitaciones en el orden pedido y ninguna ocupada'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const { datos } = await t.pedir('GET', '/api/estado');
+    assert.deepEqual(datos.habitaciones.map((h) => h.numero), ['9', '10', '1/2', '3', '4', '5/6', '7', '8', '11', '12', '13']);
+    assert.equal(datos.ocupadas, 0);
+    assert.equal(datos.total, 11);
+    assert.equal(datos.hoy, HOY);
+  });
+
+  test(nombre('registrar un pago ocupa la habitación hoy y suma al total del mes'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const r = await t.pedir('POST', '/api/pagos', { habitacion: '1/2', dias: [HOY, '2026-12-06'], monto: 80.5 });
+    assert.equal(r.estado, 201);
+    const est = (await t.pedir('GET', '/api/estado')).datos;
+    assert.equal(est.ocupadas, 1);
+    assert.equal(est.habitaciones.find((h) => h.numero === '1/2').ocupada, true);
+    const p = (await t.pedir('GET', '/api/pagos?mes=2026-12')).datos;
+    assert.equal(p.total_centimos, 8050);
+    assert.equal(p.pagos[0].habitacion, '1/2');
+    assert.equal(p.pagos[0].fecha_registro, HOY);
+    assert.deepEqual(p.pagos[0].dias, [HOY, '2026-12-06']);
+    const dias = (await t.pedir('GET', '/api/dias?habitacion=' + encodeURIComponent('1/2') + '&mes=2026-12')).datos.dias;
+    assert.deepEqual(dias, [HOY, '2026-12-06']);
+  });
+
+  test(nombre('los pagos salen del más reciente al más antiguo'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const a = (await t.pedir('POST', '/api/pagos', { habitacion: '3', dias: ['2026-12-20'], monto: 10 })).datos.id;
+    const b = (await t.pedir('POST', '/api/pagos', { habitacion: '4', dias: ['2026-12-20'], monto: 20 })).datos.id;
+    const c = (await t.pedir('POST', '/api/pagos', { habitacion: '7', dias: ['2026-12-20'], monto: 30 })).datos.id;
+    const ids = (await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.pagos.map((p) => p.id);
+    assert.deepEqual(ids, [c, b, a]);
+  });
+
+  test(nombre('no permite dos pagos vigentes el mismo día en la misma habitación'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    await t.pedir('POST', '/api/pagos', { habitacion: '3', dias: ['2026-12-10', '2026-12-11'], monto: 80 });
+    const r = await t.pedir('POST', '/api/pagos', { habitacion: '3', dias: ['2026-12-11', '2026-12-12'], monto: 80 });
+    assert.equal(r.estado, 409);
+    assert.deepEqual(r.datos.conflictos, ['2026-12-11']);
+    // No quedó nada a medias: el día 12 sigue libre y solo hay un pago.
+    const dias = (await t.pedir('GET', '/api/dias?habitacion=3&mes=2026-12')).datos.dias;
+    assert.deepEqual(dias, ['2026-12-10', '2026-12-11']);
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.pagos.length, 1);
+    // Otra habitación sí puede usar esos días.
+    assert.equal((await t.pedir('POST', '/api/pagos', { habitacion: '4', dias: ['2026-12-11'], monto: 40 })).estado, 201);
+  });
+
+  test(nombre('dos personas registrando el mismo día a la vez: solo una gana'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const cuerpo = { habitacion: '9', dias: ['2026-12-15', '2026-12-16'], monto: 60 };
+    const resultados = await Promise.all(Array.from({ length: 6 }, () => t.pedir('POST', '/api/pagos', cuerpo)));
+    const estados = resultados.map((r) => r.estado).sort();
+    assert.deepEqual(estados, [201, 409, 409, 409, 409, 409]);
+    const p = (await t.pedir('GET', '/api/pagos?mes=2026-12')).datos;
+    assert.equal(p.pagos.length, 1);
+    assert.equal(p.total_centimos, 6000);
+  });
+
+  test(nombre('anular libera los días, baja el total y no se puede anular dos veces'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const { datos: a } = await t.pedir('POST', '/api/pagos', { habitacion: '9', dias: [HOY], monto: 50 });
+    const { datos: b } = await t.pedir('POST', '/api/pagos', { habitacion: '10', dias: [HOY], monto: 30 });
+    assert.equal((await t.pedir('GET', '/api/estado')).datos.ocupadas, 2);
+    assert.equal((await t.pedir('DELETE', '/api/pagos/' + a.id)).estado, 200);
+    const est = (await t.pedir('GET', '/api/estado')).datos;
+    assert.equal(est.ocupadas, 1);
+    assert.equal(est.habitaciones.find((h) => h.numero === '9').ocupada, false);
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.total_centimos, 3000);
+    assert.equal((await t.pedir('GET', '/api/pagos/' + a.id)).estado, 404);
+    assert.equal((await t.pedir('DELETE', '/api/pagos/' + a.id)).estado, 404);
+    // Los días liberados se pueden volver a registrar.
+    assert.equal((await t.pedir('POST', '/api/pagos', { habitacion: '9', dias: [HOY], monto: 55 })).estado, 201);
+    // El otro pago no se tocó.
+    assert.equal((await t.pedir('GET', '/api/pagos/' + b.id)).estado, 200);
+  });
+
+  test(nombre('el pago cuenta en el mes en que se registra, aunque cubra días de otro mes'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    await t.pedir('POST', '/api/pagos', { habitacion: '7', dias: ['2027-01-02'], monto: 40 });
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.total_centimos, 4000);
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2027-01')).datos.total_centimos, 0);
+  });
+
+  test(nombre('los montos con decimales se guardan exactos'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    await t.pedir('POST', '/api/pagos', { habitacion: '3', dias: ['2026-12-01'], monto: 0.1 });
+    await t.pedir('POST', '/api/pagos', { habitacion: '4', dias: ['2026-12-01'], monto: 0.2 });
+    await t.pedir('POST', '/api/pagos', { habitacion: '7', dias: ['2026-12-01'], monto: 19.99 });
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.total_centimos, 2029);
+  });
+
+  test(nombre('rechaza datos inválidos'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const malos = [
+      { habitacion: '3', dias: [], monto: 10 },
+      { habitacion: '3', dias: ['2026-02-30'], monto: 10 },
+      { habitacion: '3', dias: ['hoy'], monto: 10 },
+      { habitacion: '3', dias: [HOY, HOY], monto: 10 },
+      { habitacion: '3', dias: [HOY], monto: 0 },
+      { habitacion: '3', dias: [HOY], monto: -5 },
+      { habitacion: '3', dias: [HOY], monto: '40' },
+      { habitacion: '3', dias: [HOY], monto: 1e9 },
+      { dias: [HOY], monto: 10 },
+    ];
+    for (const m of malos) assert.equal((await t.pedir('POST', '/api/pagos', m)).estado, 400, JSON.stringify(m));
+    assert.equal((await t.pedir('POST', '/api/pagos', { habitacion: '99', dias: [HOY], monto: 10 })).estado, 404);
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-13')).estado, 400);
+    assert.equal((await t.pedir('GET', '/api/dias?habitacion=3')).estado, 400);
+    assert.equal((await t.pedir('GET', '/api/pagos/abc')).estado, 404);
+    assert.equal((await t.pedir('GET', '/api/pagos/99999999999')).estado, 404);
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.pagos.length, 0);
+  });
+
+  test(nombre('rechaza peticiones de escritura desde otro origen'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const r = await t.pedir('POST', '/api/pagos', { habitacion: '3', dias: [HOY], monto: 40 }, { Origin: 'https://malo.example' });
+    assert.equal(r.estado, 403);
+  });
+}
+
+test('la interfaz se sirve y no expone otros archivos', async () => {
+  assert.equal((await fetch(BASE + '/')).status, 200);
+  assert.equal((await fetch(BASE + '/app.js')).status, 200);
+  assert.equal((await fetch(BASE + '/api/salud')).status, 200);
+  assert.equal((await fetch(BASE + '/src/worker.js')).status, 404);
+  assert.equal((await fetch(BASE + '/wrangler.toml')).status, 404);
+  assert.equal((await fetch(BASE + '/package.json')).status, 404);
+  const r = await fetch(BASE + '/');
+  assert.match(r.headers.get('content-security-policy') || '', /default-src 'self'/);
+});

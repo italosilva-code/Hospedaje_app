@@ -1,0 +1,10 @@
+{
+  "name": "Hospedaje",
+  "short_name": "Hospedaje",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f5f7f6",
+  "theme_color": "#12453b",
+  "lang": "es",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
