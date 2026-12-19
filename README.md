@@ -4,7 +4,14 @@ Aplicación web para administrar un hospedaje familiar real en Pucallpa, Perú. 
 
 La uso en producción con mi familia: mis padres la abren desde el celular para manejar el día a día del negocio.
 
-> 🔗 **Demo:** _(agrega aquí el enlace de tu app o un GIF/captura)_
+https://hospedaje.italferzzz.workers.dev/
+
+<img width="407" height="590" alt="image" src="https://github.com/user-attachments/assets/7a4158b9-8b8e-4557-85e4-9f189d8dafe4" />
+<img width="383" height="551" alt="image" src="https://github.com/user-attachments/assets/cf968c26-869e-44fb-91ee-9ca36031d24d" />
+<img width="417" height="598" alt="image" src="https://github.com/user-attachments/assets/d4500d03-15ba-439c-b485-acfb3f4c5fc8" />
+
+
+
 
 ---
 
