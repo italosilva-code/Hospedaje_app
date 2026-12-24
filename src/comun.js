@@ -21,6 +21,22 @@ export function fechaValida(s) {
   return f.getUTCFullYear() === y && f.getUTCMonth() === m - 1 && f.getUTCDate() === d;
 }
 
+// Datos del inquilino: los dos son opcionales. Vacío se guarda como null.
+// Los mensajes nunca incluyen el valor recibido, porque el DNI es un dato personal.
+export function nombreInquilino(v) {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== 'string') throw new ErrorApp(400, 'El nombre no es válido');
+  const nombre = v.trim();
+  if (nombre.length > 100) throw new ErrorApp(400, 'El nombre es demasiado largo');
+  return nombre || null;
+}
+
+export function dniInquilino(v) {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || !/^[0-9]{8}$/.test(v)) throw new ErrorApp(400, 'El DNI tiene 8 números.');
+  return v;
+}
+
 export function mesValido(s) {
   return typeof s === 'string' && /^(20\d\d|2100)-(0[1-9]|1[0-2])$/.test(s);
 }

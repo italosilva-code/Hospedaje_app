@@ -1,6 +1,6 @@
 // Worker de Cloudflare: recibe las peticiones /api/... y responde usando la base de datos D1.
 // La interfaz (public/) la sirve Cloudflare directamente como archivos estáticos.
-import { ErrorApp, hoyLima, fechaValida, mesValido } from './comun.js';
+import { ErrorApp, hoyLima, fechaValida, mesValido, nombreInquilino, dniInquilino } from './comun.js';
 import { crearRepoD1 } from './repo-d1.js';
 
 const CABECERAS_SEGURIDAD = {
@@ -169,6 +169,8 @@ async function api(request, env, url, ruta) {
       numero: b.habitacion,
       dias: [...b.dias].sort(),
       montoCentimos: Math.round(b.monto * 100),
+      nombre: nombreInquilino(b.inquilino_nombre),
+      dni: dniInquilino(b.inquilino_dni),
       hoy: hoy(),
     });
     return responder(201, { id });

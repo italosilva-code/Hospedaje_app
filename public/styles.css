@@ -131,6 +131,14 @@ body:has(dialog[open]) { overflow: hidden; }
 .tecla.igual { grid-row: span 2; background: var(--verde); color: var(--blanco); }
 .tecla.cero { grid-column: span 2; }
 
+/* Datos del inquilino */
+.inquilino { padding: 18px 16px; gap: 14px; }
+.inquilino small { font-size: 14px; font-weight: 500; color: var(--suave); }
+.inquilino input { width: 100%; height: 52px; font-size: 17px; font-weight: 600; }
+.inquilino input[aria-invalid="true"] { border-color: var(--ocupado); }
+.error-campo { font-size: 14px; font-weight: 700; color: var(--ocupado); }
+.error-campo:empty { display: none; }
+
 /* Ingresos */
 .selectores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .selectores label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--suave); }
@@ -160,7 +168,9 @@ body:has(dialog[open]) { overflow: hidden; }
 /* Detalle */
 .datos { display: flex; flex-direction: column; gap: 16px; padding: 20px; border-radius: 20px; background: var(--blanco); box-shadow: var(--sombra); font-size: 15px; color: var(--suave); }
 .datos div { display: flex; justify-content: space-between; }
-.datos b { color: var(--texto); }
+.datos div { gap: 16px; }
+.datos b { min-width: 0; color: var(--texto); text-align: right; overflow-wrap: anywhere; }
+.datos hr { width: 100%; margin: 0; border: 0; border-top: 1px solid #e3e9e7; }
 .subtitulo { font-size: 15px; font-weight: 700; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; max-height: 240px; overflow-y: auto; align-content: flex-start; }
 .chips span { padding: 10px 12px; border: 1px solid #dde5e2; border-radius: 12px; background: var(--blanco); font-size: 14px; font-weight: 600; }

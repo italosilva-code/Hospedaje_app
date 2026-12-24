@@ -219,6 +219,42 @@ async function iniciar() {
     assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.pagos.length, 0);
   });
 
+  test(nombre('nombre y DNI del inquilino: se guardan, son opcionales y el DNI no sale en la lista'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const base = { dias: [HOY], monto: 40 };
+    const a = (await t.pedir('POST', '/api/pagos', { ...base, habitacion: '3', inquilino_nombre: '  Ana Ñahui Pérez ', inquilino_dni: '01234567' })).datos.id;
+    const pago = (await t.pedir('GET', '/api/pagos/' + a)).datos;
+    assert.equal(pago.inquilino_nombre, 'Ana Ñahui Pérez');
+    assert.equal(pago.inquilino_dni, '01234567'); // el cero inicial no se pierde
+    const lista = (await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.pagos;
+    assert.equal(lista[0].inquilino_nombre, 'Ana Ñahui Pérez');
+    assert.equal('inquilino_dni' in lista[0], false);
+    // Vacíos o sin enviar: quedan en null.
+    for (const [habitacion, extra] of [['4', {}], ['7', { inquilino_nombre: '   ', inquilino_dni: '' }]]) {
+      const r = await t.pedir('POST', '/api/pagos', { ...base, habitacion, ...extra });
+      assert.equal(r.estado, 201);
+      const p = (await t.pedir('GET', '/api/pagos/' + r.datos.id)).datos;
+      assert.equal(p.inquilino_nombre, null);
+      assert.equal(p.inquilino_dni, null);
+    }
+  });
+
+  test(nombre('rechaza DNI o nombre no válidos, sin repetir el DNI en el error'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const base = { habitacion: '3', dias: [HOY], monto: 40 };
+    for (const inquilino_dni of ['1234567', '123456789', '1234567a', ' 12345678', 12345678]) {
+      const r = await t.pedir('POST', '/api/pagos', { ...base, inquilino_dni });
+      assert.equal(r.estado, 400, JSON.stringify(inquilino_dni));
+      assert.equal(r.datos.error, 'El DNI tiene 8 números.');
+    }
+    for (const inquilino_nombre of ['x'.repeat(101), 5, ['Ana']]) {
+      assert.equal((await t.pedir('POST', '/api/pagos', { ...base, inquilino_nombre })).estado, 400);
+    }
+    assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.pagos.length, 0);
+  });
+
   test(nombre('rechaza peticiones de escritura desde otro origen'), async () => {
     const t = await iniciar();
     await t.entrar();

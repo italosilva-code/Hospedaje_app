@@ -180,12 +180,25 @@
     const abrirCalculadora = () => calculadora.abrir(monto, marcados.size);
     const botonMonto = h('button', { type: 'button', class: 'monto', 'aria-labelledby': 'monto-titulo monto', id: 'monto', onclick: abrirCalculadora });
     const boton = h('button', { class: 'boton', type: 'button', disabled: true, onclick: registrar }, 'Registrar');
+    const nombre = h('input', { type: 'text', id: 'nombre', autocomplete: 'off', autocapitalize: 'words', maxlength: 100 });
+    const errorDni = h('div', { class: 'error-campo', id: 'error-dni', role: 'status' });
+    const dni = h('input', {
+      type: 'text', id: 'dni', inputmode: 'numeric', autocomplete: 'off', 'aria-describedby': 'error-dni',
+      oninput: () => {
+        const limpio = dni.value.replace(/[^0-9]/g, '').slice(0, 8);
+        if (limpio !== dni.value) dni.value = limpio;
+        actualizar();
+      },
+    });
+    const dniCorrecto = () => dni.value.length === 0 || dni.value.length === 8;
 
     function actualizar() {
       cantidad.textContent = String(marcados.size);
       botonMonto.textContent = soles(monto).slice(3);
       botonMonto.classList.toggle('vacio', monto === 0);
-      boton.disabled = enviando || !(marcados.size > 0 && monto > 0);
+      errorDni.textContent = dniCorrecto() ? '' : 'El DNI tiene 8 números.';
+      dni.setAttribute('aria-invalid', String(!dniCorrecto()));
+      boton.disabled = enviando || !(marcados.size > 0 && monto > 0 && dniCorrecto());
     }
     const clave = () => new Date(Date.UTC(y0, m0 - 1 + salto, 1)).toISOString().slice(0, 7);
 
@@ -244,9 +257,14 @@
       const dias = [...marcados].sort();
       const centimos = monto;
       try {
-        await api('/api/pagos', { method: 'POST', body: { habitacion: numero, dias, monto: centimos / 100 } });
+        await api('/api/pagos', {
+          method: 'POST',
+          body: { habitacion: numero, dias, monto: centimos / 100, inquilino_nombre: nombre.value, inquilino_dni: dni.value },
+        });
         marcados.clear();
         monto = 0;
+        nombre.value = '';
+        dni.value = '';
         mensaje.className = 'mensaje';
         mensaje.textContent = `Registrado: ${dias.length} ${dias.length === 1 ? 'día' : 'días'} por ${soles(centimos)}`;
       } catch (e) {
@@ -271,6 +289,11 @@
         h('div', { class: 'monto-fila' },
           botonMonto,
           h('button', { type: 'button', class: 'calcular', onclick: abrirCalculadora }, iconoCalculadora(), 'Calcular'))),
+      h('div', { class: 'tarjeta inquilino' },
+        h('div', { class: 'subtitulo' }, 'Datos del inquilino ', h('small', {}, '(opcional)')),
+        h('label', { class: 'campo', for: 'nombre' }, 'Nombre completo', nombre),
+        h('label', { class: 'campo', for: 'dni' }, 'DNI', dni),
+        errorDni),
       mensaje,
       boton,
       calculadora.hoja);
@@ -348,7 +371,10 @@
       h('div', { class: 'datos' },
         h('div', {}, h('span', {}, 'Habitación'), h('b', {}, p.habitacion)),
         h('div', {}, h('span', {}, 'Fecha de registro'), h('b', {}, fechaCorta(p.fecha_registro))),
-        h('div', {}, h('span', {}, 'Monto'), h('b', {}, soles(p.monto_centimos)))),
+        h('div', {}, h('span', {}, 'Monto'), h('b', {}, soles(p.monto_centimos))),
+        h('hr'),
+        h('div', {}, h('span', {}, 'Inquilino'), h('b', {}, p.inquilino_nombre || 'No registrado')),
+        h('div', {}, h('span', {}, 'DNI'), h('b', {}, p.inquilino_dni || 'No registrado'))),
       h('div', { class: 'subtitulo' }, `Días que cubre (${p.dias.length})`),
       h('div', { class: 'chips' }, p.dias.map((d) => h('span', {}, fechaCorta(d)))),
       mensaje,

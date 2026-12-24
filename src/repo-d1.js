@@ -13,7 +13,9 @@ const ESQUEMA = [
      monto_centimos INTEGER NOT NULL CHECK (monto_centimos > 0),
      fecha_registro TEXT NOT NULL,
      creado_en      TEXT NOT NULL DEFAULT (datetime('now')),
-     anulado_en     TEXT)`,
+     anulado_en     TEXT,
+     inquilino_nombre TEXT,
+     inquilino_dni    TEXT)`,
   `CREATE TABLE IF NOT EXISTS pago_dias (
      pago_id       INTEGER NOT NULL REFERENCES pagos(id),
      habitacion_id INTEGER NOT NULL REFERENCES habitaciones(id),
@@ -27,7 +29,7 @@ const ESQUEMA = [
   `CREATE TABLE IF NOT EXISTS intentos (ip TEXT PRIMARY KEY, n INTEGER NOT NULL, hasta INTEGER NOT NULL)`,
 ];
 
-const PAGO_COLUMNAS = `p.id, h.numero AS habitacion, p.monto_centimos, p.fecha_registro,
+const PAGO_COLUMNAS = `p.id, h.numero AS habitacion, p.monto_centimos, p.fecha_registro, p.inquilino_nombre,
   (SELECT group_concat(dia, ',') FROM (SELECT dia FROM pago_dias WHERE pago_id = p.id ORDER BY dia)) AS dias`;
 
 const formatear = (p) => ({
@@ -35,6 +37,7 @@ const formatear = (p) => ({
   habitacion: p.habitacion,
   monto_centimos: Number(p.monto_centimos),
   fecha_registro: p.fecha_registro,
+  inquilino_nombre: p.inquilino_nombre,
   dias: p.dias ? p.dias.split(',') : [],
 });
 
@@ -78,7 +81,7 @@ export function crearRepoD1(db) {
       return results.map((r) => r.dia);
     },
 
-    async registrar({ numero, dias, montoCentimos, hoy }) {
+    async registrar({ numero, dias, montoCentimos, hoy, nombre, dni }) {
       await iniciar();
       const hab = await db.prepare('SELECT id FROM habitaciones WHERE numero = ?').bind(numero).first();
       if (!hab) throw new ErrorApp(404, 'Habitación no encontrada');
@@ -94,8 +97,9 @@ export function crearRepoD1(db) {
       try {
         // Paso 1: se crea el pago ya ANULADO (no cuenta en ningún total ni ocupa nada todavía).
         const nuevo = await db
-          .prepare("INSERT INTO pagos (habitacion_id, monto_centimos, fecha_registro, anulado_en) VALUES (?, ?, ?, datetime('now'))")
-          .bind(hab.id, montoCentimos, hoy)
+          .prepare(`INSERT INTO pagos (habitacion_id, monto_centimos, fecha_registro, anulado_en, inquilino_nombre, inquilino_dni)
+                    VALUES (?, ?, ?, datetime('now'), ?, ?)`)
+          .bind(hab.id, montoCentimos, hoy, nombre, dni)
           .run();
         const id = Number(nuevo.meta.last_row_id);
         if (!id) throw new Error('No se obtuvo el id del pago nuevo');
@@ -132,16 +136,17 @@ export function crearRepoD1(db) {
       return { mes, total_centimos: lista.reduce((s, p) => s + p.monto_centimos, 0), pagos: lista };
     },
 
+    // El DNI solo sale aquí, en el detalle de un pago; las listas no lo incluyen.
     async pago(id) {
       await iniciar();
       const p = await db
-        .prepare(`SELECT ${PAGO_COLUMNAS}
+        .prepare(`SELECT ${PAGO_COLUMNAS}, p.inquilino_dni
                     FROM pagos p JOIN habitaciones h ON h.id = p.habitacion_id
                    WHERE p.id = ? AND p.anulado_en IS NULL`)
         .bind(id)
         .first();
       if (!p) throw new ErrorApp(404, 'Pago no encontrado');
-      return formatear(p);
+      return { ...formatear(p), inquilino_dni: p.inquilino_dni };
     },
 
     // Anula el pago y libera sus días en una sola transacción; el registro queda como historial.
