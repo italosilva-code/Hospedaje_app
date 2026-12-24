@@ -102,6 +102,66 @@
       }, 'Cerrar sesión'));
   }
 
+  function iconoCalculadora() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+    const trazo = document.createElementNS(ns, 'path');
+    trazo.setAttribute('d', 'M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01');
+    svg.append(trazo);
+    return svg;
+  }
+
+  // Hoja que sube desde abajo. Devuelve el elemento y la función que la abre.
+  function crearCalculadora(alUsar) {
+    const C = globalThis.Calculadora;
+    let expr = '';
+    let terminado = false;
+    let dias = 0;
+    const expresion = h('div', { class: 'calc-expresion' });
+    const resultado = h('output', { class: 'calc-resultado' });
+    const chip = h('button', { type: 'button', class: 'calc-chip', onclick: () => { expr = C.porDias(expr, dias); terminado = false; pintar(); } });
+    const usar = h('button', { type: 'button', class: 'boton', onclick: () => { alUsar(C.centimos(expr)); hoja.close(); } });
+    const NOMBRES = { C: 'Borrar todo', '⌫': 'Borrar', '÷': 'Dividir', '×': 'Multiplicar', '−': 'Restar', '+': 'Sumar', '=': 'Igual', '.': 'Punto decimal' };
+    const teclas = [...'C⌫÷×789−456+123=0.'].map((t) => h('button', {
+      type: 'button',
+      class: 'tecla' + (/[\d.]/.test(t) ? '' : ' signo') + (t === '=' ? ' igual' : t === '0' ? ' cero' : ''),
+      'aria-label': NOMBRES[t],
+      onclick: () => {
+        expr = C.teclear(expr, t, terminado);
+        terminado = t === '=' && /^[\d.]+$/.test(expr);
+        pintar();
+      },
+    }, t));
+    const hoja = h('dialog', { class: 'hoja', 'aria-label': 'Calculadora', onclick: (ev) => { if (ev.target === hoja) hoja.close(); } },
+      h('div', { class: 'hoja-cuerpo' },
+        h('button', { type: 'button', class: 'calc-cerrar', onclick: () => hoja.close() }, 'Cerrar'),
+        h('div', { class: 'calc-pantalla' }, expresion, resultado),
+        chip,
+        h('div', { class: 'teclas' }, teclas),
+        usar));
+    function pintar() {
+      const valor = soles(C.parcial(expr));
+      expresion.textContent = expr;
+      resultado.textContent = valor;
+      chip.hidden = dias === 0;
+      chip.disabled = expr === '';
+      chip.textContent = `× ${dias} ${dias === 1 ? 'día seleccionado' : 'días seleccionados'}`;
+      usar.textContent = 'Usar ' + valor;
+      usar.disabled = !C.usable(expr);
+    }
+    return {
+      hoja,
+      abrir(centimos, cantidadDias) {
+        expr = centimos > 0 ? C.aTexto(centimos) : '';
+        terminado = expr !== '';
+        dias = cantidadDias;
+        pintar();
+        hoja.showModal();
+      },
+    };
+  }
+
   async function vistaCalendario(numero) {
     const est = await api('/api/estado');
     if (!est.habitaciones.some((c) => c.numero === numero)) { ir('#/'); return h('div'); }
@@ -110,23 +170,22 @@
     let salto = 0;
     let ocupados = new Set();
     const marcados = new Set();
-    let monto = '';
+    let monto = 0; // en céntimos
     let enviando = false;
 
     const tarjeta = h('div', { class: 'tarjeta' });
     const cantidad = h('b', {}, '0');
     const mensaje = h('div', { class: 'mensaje', role: 'status' });
-    const entrada = h('input', {
-      type: 'text', inputmode: 'decimal', id: 'monto', placeholder: '0.00', autocomplete: 'off',
-      oninput: () => { monto = entrada.value; mensaje.textContent = ''; actualizar(); },
-    });
+    const calculadora = crearCalculadora((centimos) => { monto = centimos; mensaje.textContent = ''; actualizar(); });
+    const abrirCalculadora = () => calculadora.abrir(monto, marcados.size);
+    const botonMonto = h('button', { type: 'button', class: 'monto', 'aria-labelledby': 'monto-titulo monto', id: 'monto', onclick: abrirCalculadora });
     const boton = h('button', { class: 'boton', type: 'button', disabled: true, onclick: registrar }, 'Registrar');
 
-    const valorMonto = () => Number(monto.replace(',', '.'));
     function actualizar() {
       cantidad.textContent = String(marcados.size);
-      const v = valorMonto();
-      boton.disabled = enviando || !(marcados.size > 0 && Number.isFinite(v) && v > 0);
+      botonMonto.textContent = soles(monto).slice(3);
+      botonMonto.classList.toggle('vacio', monto === 0);
+      boton.disabled = enviando || !(marcados.size > 0 && monto > 0);
     }
     const clave = () => new Date(Date.UTC(y0, m0 - 1 + salto, 1)).toISOString().slice(0, 7);
 
@@ -183,14 +242,13 @@
       enviando = true;
       actualizar();
       const dias = [...marcados].sort();
-      const v = valorMonto();
+      const centimos = monto;
       try {
-        await api('/api/pagos', { method: 'POST', body: { habitacion: numero, dias, monto: v } });
+        await api('/api/pagos', { method: 'POST', body: { habitacion: numero, dias, monto: centimos / 100 } });
         marcados.clear();
-        monto = '';
-        entrada.value = '';
+        monto = 0;
         mensaje.className = 'mensaje';
-        mensaje.textContent = `Registrado: ${dias.length} ${dias.length === 1 ? 'día' : 'días'} por ${soles(Math.round(v * 100))}`;
+        mensaje.textContent = `Registrado: ${dias.length} ${dias.length === 1 ? 'día' : 'días'} por ${soles(centimos)}`;
       } catch (e) {
         if (e.estado === 401) return render();
         mensaje.className = 'mensaje error';
@@ -208,9 +266,14 @@
       h('h1', {}, `Habitación ${numero}`),
       tarjeta,
       h('div', { class: 'contador' }, h('span', {}, 'Días seleccionados'), cantidad),
-      h('label', { class: 'campo', for: 'monto' }, 'Monto total por esos días (S/)', entrada),
+      h('div', { class: 'campo' },
+        h('span', { id: 'monto-titulo' }, 'Monto total por esos días (S/)'),
+        h('div', { class: 'monto-fila' },
+          botonMonto,
+          h('button', { type: 'button', class: 'calcular', onclick: abrirCalculadora }, iconoCalculadora(), 'Calcular'))),
       mensaje,
-      boton);
+      boton,
+      calculadora.hoja);
   }
 
   let periodo = null; // "AAAA-MM" elegido en ingresos; se conserva al refrescar

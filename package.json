@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node --test test/api.test.js"
+    "test": "node --test test/api.test.js test/calculadora.test.js"
   },
   "devDependencies": {
     "wrangler": "^4.172.1"

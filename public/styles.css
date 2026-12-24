@@ -92,6 +92,45 @@ h1 { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
 .boton:disabled { background: #dde5e2; color: #46554f; }
 .boton.peligro { background: var(--ocupado); }
 
+/* Monto y calculadora */
+.monto-fila { display: flex; gap: 10px; }
+.monto {
+  flex: 1; min-width: 0; height: 56px; padding: 0 16px; border: 1px solid #7d908a; border-radius: 16px; text-align: left;
+  background: var(--blanco); color: var(--texto); font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.monto.vacio { color: #75837e; }
+.calcular {
+  display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 16px; border: 1px solid var(--borde); border-radius: 16px;
+  background: var(--blanco); color: var(--verde); font-size: 15px; font-weight: 700;
+}
+body:has(dialog[open]) { overflow: hidden; }
+.hoja {
+  width: 100%; max-width: 430px; max-height: 100dvh; margin: auto auto 0; padding: 0; border: 0;
+  border-radius: 20px 20px 0 0; background: var(--fondo); color: var(--texto); animation: subir 0.2s ease-out;
+}
+.hoja::backdrop { background: rgba(21, 35, 31, 0.45); }
+@keyframes subir { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .hoja { animation: none; } }
+.hoja-cuerpo { display: flex; flex-direction: column; gap: 12px; padding: 8px 20px calc(20px + env(safe-area-inset-bottom)); }
+.calc-cerrar { align-self: flex-end; min-height: 44px; padding: 0 4px; border: 0; background: transparent; color: var(--verde); font-size: 15px; font-weight: 700; }
+.calc-pantalla { display: flex; flex-direction: column; gap: 4px; text-align: right; font-variant-numeric: tabular-nums; }
+.calc-expresion { min-height: 24px; font-size: 17px; font-weight: 500; color: var(--suave); overflow-wrap: anywhere; }
+.calc-resultado { font-size: 34px; font-weight: 800; overflow-wrap: anywhere; }
+.calc-chip {
+  align-self: flex-start; min-height: 44px; padding: 0 16px; border: 1px solid var(--borde); border-radius: 22px;
+  background: var(--blanco); color: var(--verde); font-size: 14px; font-weight: 700;
+}
+.calc-chip:disabled { color: #75837e; }
+.calc-chip[hidden] { display: none; }
+.teclas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: 54px; gap: 8px; }
+.tecla {
+  border: 0; border-radius: 16px; background: var(--blanco); color: var(--texto);
+  font-size: 22px; font-weight: 700; touch-action: manipulation;
+}
+.tecla.signo { background: #e3ebe8; color: var(--verde); }
+.tecla.igual { grid-row: span 2; background: var(--verde); color: var(--blanco); }
+.tecla.cero { grid-column: span 2; }
+
 /* Ingresos */
 .selectores { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .selectores label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--suave); }
