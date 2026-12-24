@@ -31,6 +31,17 @@
     });
     return t.charAt(0).toUpperCase() + t.slice(1);
   }
+  // "Martes 22", o "Martes 22 de diciembre" si conMes.
+  function diaTexto(iso, conMes) {
+    const [y, m, d] = iso.split('-').map(Number);
+    const semana = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('es-PE', { weekday: 'long', timeZone: 'UTC' });
+    return semana.charAt(0).toUpperCase() + semana.slice(1) + ' ' + d + (conMes ? ' de ' + MESES[m - 1].toLowerCase() : '');
+  }
+  const mesTexto = (mes) => `${MESES[Number(mes.slice(5)) - 1]} ${mes.slice(0, 4)}`; // "2026-12" → "Diciembre 2026"
+  function sumarMeses(mes, n) {
+    const [y, m] = mes.split('-').map(Number);
+    return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+  }
   const ir = (hash) => { location.hash = hash; };
 
   let autenticado = null;
@@ -299,35 +310,36 @@
       calculadora.hoja);
   }
 
+  // Encabezado "‹ Diciembre 2026 ›"; mover recibe -1 o +1.
+  function selectorPeriodo(texto, unidad, mover) {
+    return h('div', { class: 'periodo' },
+      h('button', { type: 'button', class: 'flecha', 'aria-label': unidad + ' anterior', onclick: () => mover(-1) }, '‹'),
+      h('b', {}, texto),
+      h('button', { type: 'button', class: 'flecha', 'aria-label': unidad + ' siguiente', onclick: () => mover(1) }, '›'));
+  }
+
+  // Lo de la izquierda en una fila de pago: día en verde y nombre del inquilino.
+  const diaYNombre = (p, conMes) => h('span', { class: 'dia-nombre' },
+    h('span', { class: 'dia-texto' }, diaTexto(p.fecha_registro, conMes)),
+    h('span', { class: 'nombre' + (p.inquilino_nombre ? '' : ' sin-datos') }, p.inquilino_nombre || 'Sin datos del inquilino'));
+
   let periodo = null; // "AAAA-MM" elegido en ingresos; se conserva al refrescar
 
   async function vistaIngresos() {
-    const est = await api('/api/estado');
-    if (!periodo) periodo = est.hoy.slice(0, 7);
-    const [anio, mes] = periodo.split('-');
+    if (!periodo) periodo = (await api('/api/estado')).hoy.slice(0, 7);
     const datos = await api('/api/pagos?mes=' + periodo);
-
-    const anioHoy = Number(est.hoy.slice(0, 4));
-    const anios = new Set([anioHoy - 1, anioHoy, anioHoy + 1, Number(anio)]);
-    const selMes = h('select', { id: 'sel-mes', onchange: cambiar },
-      MESES.map((n, i) => h('option', { value: pad(i + 1), selected: pad(i + 1) === mes }, n)));
-    const selAnio = h('select', { id: 'sel-anio', onchange: cambiar },
-      [...anios].sort().map((a) => h('option', { value: String(a), selected: String(a) === anio }, String(a))));
-    function cambiar() { periodo = `${selAnio.value}-${selMes.value}`; render(); }
 
     return h('section', { class: 'pantalla' },
       h('button', { type: 'button', class: 'atras', onclick: () => ir('#/') }, '← Volver'),
       h('h1', {}, 'Ingresos del mes'),
-      h('div', { class: 'selectores' },
-        h('label', { for: 'sel-mes' }, 'Mes', selMes),
-        h('label', { for: 'sel-anio' }, 'Año', selAnio)),
-      h('div', { class: 'total' }, h('span', {}, 'Total del mes'), h('b', {}, soles(datos.total_centimos))),
-      h('div', { class: 'cabecera-lista' }, h('span', {}, 'Habitación y fecha'), h('span', {}, 'Monto')),
-      h('div', { class: 'lista' },
-        datos.pagos.length === 0
-          ? h('div', { class: 'vacio-lista' }, 'No hay pagos registrados en este mes.')
-          : datos.pagos.map((p) => h('button', { type: 'button', class: 'fila', onclick: () => ir('#/pago/' + p.id) },
-            h('span', { class: 'izq' }, `Habitación ${p.habitacion}`, h('small', {}, fechaCorta(p.fecha_registro))),
+      h('div', { class: 'encabezado-mes' },
+        selectorPeriodo(mesTexto(periodo), 'Mes', (n) => { periodo = sumarMeses(periodo, n); render(); }),
+        h('span', { class: 'total-chico' }, soles(datos.total_centimos))),
+      datos.pagos.length === 0
+        ? h('div', { class: 'vacio-lista' }, 'No hay pagos registrados en este mes.')
+        : h('div', { class: 'lista' }, datos.pagos.map((p) =>
+          h('button', { type: 'button', class: 'fila', onclick: () => ir('#/pago/' + p.id) },
+            h('span', { class: 'izq' }, h('b', {}, `Habitación ${p.habitacion}`), diaYNombre(p)),
             h('span', { class: 'der' }, h('b', {}, soles(p.monto_centimos)), h('span', { 'aria-hidden': 'true' }, '›'))))));
   }
 
