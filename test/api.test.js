@@ -1,13 +1,15 @@
 // Pruebas del Worker: arrancan "wrangler dev" en local (con una base D1 de prueba temporal) y le hacen peticiones reales.
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const HOY = '2026-12-05';
 const PUERTO = 8799;
+const RAIZ = fileURLToPath(new URL('..', import.meta.url));
 const BASE = `http://127.0.0.1:${PUERTO}`;
 let proceso;
 let carpeta;
@@ -15,25 +17,38 @@ let carpeta;
 before(async () => {
   carpeta = mkdtempSync(join(tmpdir(), 'hospedaje-d1-'));
   proceso = spawn(
-    'npx',
-    ['wrangler', 'dev', '--local', '--port', String(PUERTO), '--ip', '127.0.0.1', '--persist-to', carpeta,
+    process.execPath, // se llama a wrangler con node directamente: en Windows no se puede lanzar "npx" así
+    [join(RAIZ, 'node_modules/wrangler/bin/wrangler.js'), 'dev', '--local', '--port', String(PUERTO), '--ip', '127.0.0.1', '--persist-to', carpeta,
       '--var', 'APP_PASSWORD:secreta1', '--var', `HOY_PRUEBA:${HOY}`, '--var', 'PERMITIR_VACIAR:1'],
-    { cwd: new URL('..', import.meta.url).pathname, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] },
+    { cwd: RAIZ, env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   let log = '';
   proceso.stdout.on('data', (d) => { log += d; });
   proceso.stderr.on('data', (d) => { log += d; });
+  let fallo = '';
+  proceso.on('error', (e) => { fallo = String(e); });
+  proceso.on('exit', (codigo) => { fallo = fallo || `terminó con código ${codigo}`; });
   const limite = Date.now() + 180000;
-  while (Date.now() < limite) {
+  while (!fallo && Date.now() < limite) {
     try { if ((await fetch(BASE + '/api/salud')).ok) return; } catch { /* aún arrancando */ }
     await new Promise((ok) => setTimeout(ok, 500));
   }
-  throw new Error('wrangler dev no arrancó:\n' + log.slice(-2000));
+  throw new Error(`wrangler dev no arrancó ${fallo}:\n` + log.slice(-2000));
 });
 
-after(() => {
-  if (proceso) proceso.kill('SIGTERM');
-  if (carpeta) rmSync(carpeta, { recursive: true, force: true });
+after(async () => {
+  if (proceso && proceso.exitCode === null) {
+    // En Windows hay que cerrar también los procesos hijos de wrangler (/T).
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(proceso.pid), '/T', '/F']);
+    else proceso.kill('SIGTERM');
+  }
+  // Windows tarda un momento en soltar los archivos de la base: se reintenta hasta 10 segundos.
+  for (let i = 0; carpeta; i++) {
+    try { rmSync(carpeta, { recursive: true, force: true }); break; } catch (e) {
+      if (i >= 50) throw e;
+      await new Promise((ok) => setTimeout(ok, 200));
+    }
+  }
 });
 
 async function iniciar() {
