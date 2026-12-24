@@ -3,18 +3,19 @@
 App web para controlar la ocupación y los ingresos de las habitaciones de un hospedaje. La usan los padres del autor desde el celular, con datos reales. Es también proyecto de portafolio. Idioma de la interfaz y de los textos: español (Perú).
 
 ## Cómo está hecha
-- `src/worker.js`: Worker de Cloudflare. Maneja solo las rutas `/api/...` (login, estado, días, pagos). Todo lo demás lo sirve Cloudflare como archivos estáticos.
+- `src/worker.js`: Worker de Cloudflare. Maneja solo las rutas `/api/...` (login, estado, días, pagos, estadísticas). Todo lo demás lo sirve Cloudflare como archivos estáticos.
 - `src/repo-d1.js`: todas las consultas a la base D1 (SQLite). Si hay que tocar la base, es aquí.
 - `src/comun.js`: lista y orden de habitaciones, validaciones de fechas y errores.
-- `public/`: interfaz en HTML, CSS y JavaScript puro, sin librerías ni build. `public/_headers` tiene las cabeceras de seguridad.
+- `public/`: interfaz en HTML, CSS y JavaScript puro, sin librerías ni build. `public/_headers` tiene las cabeceras de seguridad. `public/calculadora.js` es la lógica de la calculadora del monto (sin `eval`).
 - `wrangler.toml`: configuración. El binding de la base se llama `DB` (el código lo espera con ese nombre).
-- `test/api.test.js`: 14 pruebas que arrancan `wrangler dev` en local con una base temporal.
+- `test/api.test.js`: 18 pruebas que arrancan `wrangler dev` en local con una base temporal. `test/calculadora.test.js`: 4 pruebas de la calculadora, sin servidor.
 
 ## Reglas de negocio (no romper)
 - Dinero en céntimos (enteros). Fechas como texto `AAAA-MM-DD`, zona horaria America/Lima.
 - Un pago cuenta en el mes en que se REGISTRA, no en el de los días que cubre.
 - Una habitación no puede tener dos pagos vigentes el mismo día: lo garantiza el índice único parcial `un_dia_activo` en `pago_dias`.
 - Eliminar un pago no lo borra: se marca `anulado_en` y sus días pasan a `activo = 0`.
+- Nombre y DNI del inquilino son opcionales (`NULL` si no hay). El DNI es dato personal: nunca en logs ni en mensajes de error, y solo lo devuelve el detalle de un pago.
 - Pagos y totales siempre del más reciente al más antiguo.
 - Interfaz: habitaciones solo con su número, verde = libre hoy, rojo = ocupada hoy. Orden: 9, 10, 1/2, 3, 4, 5/6, 7, 8, 11, 12, 13. No agregar textos de más ni la palabra "Registrado" en la lista de ingresos.
 
