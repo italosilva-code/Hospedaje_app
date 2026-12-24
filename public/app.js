@@ -102,7 +102,9 @@
           'aria-label': `Habitación ${c.numero}, ${c.ocupada ? 'ocupada' : 'libre'} hoy`,
           onclick: () => ir('#/hab/' + encodeURIComponent(c.numero)),
         }, c.numero))),
-      h('button', { type: 'button', class: 'boton-secundario empuja', onclick: () => ir('#/ingresos') }, 'Ver ingresos'),
+      h('div', { class: 'accesos empuja' },
+        h('button', { type: 'button', class: 'boton-secundario', onclick: () => ir('#/ingresos') }, 'Ver ingresos'),
+        h('button', { type: 'button', class: 'boton-secundario', onclick: () => ir('#/estadisticas') }, 'Estadísticas')),
       h('button', {
         type: 'button', class: 'salir',
         onclick: async () => {
@@ -343,6 +345,67 @@
             h('span', { class: 'der' }, h('b', {}, soles(p.monto_centimos)), h('span', { 'aria-hidden': 'true' }, '›'))))));
   }
 
+  // Periodo elegido en Estadísticas; se conserva al entrar a una habitación y al refrescar.
+  // Se guarda siempre un mes: en modo Año solo se usa su año.
+  const est = { modo: 'mes', mes: null };
+  const periodoEst = () => (est.modo === 'mes' ? est.mes : est.mes.slice(0, 4));
+  const textoEst = () => (est.modo === 'mes' ? mesTexto(est.mes) : periodoEst());
+  async function prepararEst() {
+    if (!est.mes) est.mes = (await api('/api/estado')).hoy.slice(0, 7);
+  }
+
+  async function vistaEstadisticas() {
+    await prepararEst();
+    const datos = await api(`/api/estadisticas?modo=${est.modo}&periodo=${periodoEst()}`);
+    const mayor = datos.habitaciones[0].total_centimos; // vienen de mayor a menor
+    const opcion = (modo, texto) => h('button', {
+      type: 'button', 'aria-pressed': String(est.modo === modo), onclick: () => { est.modo = modo; render(); },
+    }, texto);
+
+    return h('section', { class: 'pantalla' },
+      h('button', { type: 'button', class: 'atras', onclick: () => ir('#/') }, '← Volver'),
+      h('h1', {}, 'Estadísticas'),
+      h('div', { class: 'segmentos', role: 'group', 'aria-label': 'Periodo' }, opcion('mes', 'Mes'), opcion('anio', 'Año')),
+      h('div', { class: 'tarjeta resumen-periodo' },
+        selectorPeriodo(textoEst(), est.modo === 'mes' ? 'Mes' : 'Año', (n) => {
+          est.mes = sumarMeses(est.mes, est.modo === 'mes' ? n : n * 12);
+          render();
+        }),
+        h('span', {}, est.modo === 'mes' ? 'Total del mes' : 'Total del año'),
+        h('b', { class: 'total-grande' }, soles(datos.total_centimos))),
+      h('div', { class: 'lista' }, datos.habitaciones.map((c) => {
+        const barra = h('span', { class: 'barra' });
+        // Con el.style sí se puede: la CSP solo bloquea el atributo style escrito en el HTML.
+        barra.style.width = mayor > 0 ? (c.total_centimos / mayor) * 100 + '%' : '0';
+        return h('button', { type: 'button', class: 'fila fila-barra', onclick: () => ir('#/estadisticas/' + encodeURIComponent(c.numero)) },
+          h('b', {}, `Hab. ${c.numero}`),
+          h('span', { 'aria-hidden': 'true' }, c.total_centimos > 0 && barra),
+          h('span', { class: 'cifra' + (c.total_centimos > 0 ? '' : ' cero') }, soles(c.total_centimos)),
+          h('span', { class: 'sigue', 'aria-hidden': 'true' }, '›'));
+      })));
+  }
+
+  async function vistaEstHabitacion(numero) {
+    await prepararEst();
+    let datos;
+    try {
+      datos = await api(`/api/pagos?${est.modo}=${periodoEst()}&cuarto=${encodeURIComponent(numero)}`);
+    } catch (e) {
+      if (e.estado === 404) { ir('#/estadisticas'); return h('div'); }
+      throw e;
+    }
+    return h('section', { class: 'pantalla' },
+      h('button', { type: 'button', class: 'atras', onclick: () => ir('#/estadisticas') }, '← Volver a estadísticas'),
+      h('h1', {}, `Habitación ${numero}`),
+      h('div', { class: 'tarjeta resumen-periodo' },
+        h('span', {}, textoEst()),
+        h('b', { class: 'total-grande' }, soles(datos.total_centimos))),
+      datos.pagos.length === 0
+        ? h('div', { class: 'vacio-lista' }, 'Esta habitación no tiene pagos en este periodo.')
+        : h('div', { class: 'lista' }, datos.pagos.map((p) =>
+          h('div', { class: 'fila apilada' }, diaYNombre(p, est.modo === 'anio'), h('span', { class: 'der' }, h('b', {}, soles(p.monto_centimos)))))));
+  }
+
   async function vistaPago(id) {
     let p;
     try {
@@ -401,7 +464,7 @@
 
   // ---------- navegación ----------
   let version = 0;
-  async function render() {
+  async function render(opciones) {
     const mia = ++version;
     let el;
     try {
@@ -414,6 +477,8 @@
         const partes = location.hash.replace(/^#\/?/, '').split('/');
         if (partes[0] === 'hab' && partes[1]) el = await vistaCalendario(decodeURIComponent(partes[1]));
         else if (partes[0] === 'ingresos') el = await vistaIngresos();
+        else if (partes[0] === 'estadisticas' && partes[1]) el = await vistaEstHabitacion(decodeURIComponent(partes[1]));
+        else if (partes[0] === 'estadisticas') el = await vistaEstadisticas();
         else if (partes[0] === 'pago' && /^\d+$/.test(partes[1] || '')) el = await vistaPago(Number(partes[1]));
         else el = await vistaInicio();
       }
@@ -422,7 +487,7 @@
     }
     if (mia !== version) return;
     app.replaceChildren(el);
-    window.scrollTo(0, 0);
+    if (!(opciones && opciones.refresco)) window.scrollTo(0, 0); // al refrescar solo, no mover la lista
     const foco = app.querySelector('input');
     if (foco && !autenticado) foco.focus();
   }
@@ -439,7 +504,7 @@
   function refrescarSiCorresponde() {
     if (document.hidden || !autenticado) return;
     const sitio = location.hash.replace(/^#\/?/, '').split('/')[0];
-    if (sitio === '' || sitio === 'ingresos') render();
+    if (sitio === '' || sitio === 'ingresos' || sitio === 'estadisticas') render({ refresco: true });
   }
   setInterval(refrescarSiCorresponde, 30000);
   document.addEventListener('visibilitychange', refrescarSiCorresponde);

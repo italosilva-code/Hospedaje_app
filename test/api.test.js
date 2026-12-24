@@ -78,6 +78,8 @@ async function iniciar() {
     assert.equal((await t.pedir('GET', '/api/estado')).estado, 401);
     assert.equal((await t.pedir('POST', '/api/pagos', { habitacion: '3', dias: [HOY], monto: 40 })).estado, 401);
     assert.equal((await t.pedir('DELETE', '/api/pagos/1')).estado, 401);
+    assert.equal((await t.pedir('GET', '/api/pagos?anio=2026&cuarto=3')).estado, 401);
+    assert.equal((await t.pedir('GET', '/api/estadisticas?modo=mes&periodo=2026-12')).estado, 401);
   });
 
   test(nombre('login: clave incorrecta rechazada, correcta crea cookie HttpOnly'), async () => {
@@ -253,6 +255,55 @@ async function iniciar() {
       assert.equal((await t.pedir('POST', '/api/pagos', { ...base, inquilino_nombre })).estado, 400);
     }
     assert.equal((await t.pedir('GET', '/api/pagos?mes=2026-12')).datos.pagos.length, 0);
+  });
+
+  test(nombre('estadísticas: totales por habitación, de mayor a menor, sin contar los anulados'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const pagar = async (habitacion, dia, monto) => (await t.pedir('POST', '/api/pagos', { habitacion, dias: [dia], monto })).datos.id;
+    await pagar('7', '2026-12-10', 50.25);
+    await pagar('7', '2026-12-11', 50.25);
+    await pagar('3', '2026-12-10', 80);
+    await pagar('1/2', '2026-12-10', 80); // empata con la 3 y va antes en el orden normal
+    await pagar('13', '2027-01-02', 20); // cubre enero, pero se registra en diciembre
+    const anulado = await pagar('9', '2026-12-10', 999);
+    await t.pedir('DELETE', '/api/pagos/' + anulado);
+    for (const [modo, periodo] of [['mes', '2026-12'], ['anio', '2026']]) {
+      const { estado, datos } = await t.pedir('GET', `/api/estadisticas?modo=${modo}&periodo=${periodo}`);
+      assert.equal(estado, 200);
+      assert.equal(datos.total_centimos, 28050);
+      assert.deepEqual(datos.habitaciones.map((h) => h.numero), ['7', '1/2', '3', '13', '9', '10', '4', '5/6', '8', '11', '12']);
+      assert.deepEqual(datos.habitaciones.map((h) => h.total_centimos), [10050, 8000, 8000, 2000, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    for (const consulta of ['modo=mes&periodo=2026-11', 'modo=mes&periodo=2027-01', 'modo=anio&periodo=2027']) {
+      const { datos } = await t.pedir('GET', '/api/estadisticas?' + consulta);
+      assert.equal(datos.total_centimos, 0, consulta);
+      assert.equal(datos.habitaciones.length, 11);
+    }
+  });
+
+  test(nombre('pagos de una habitación, por mes o por año'), async () => {
+    const t = await iniciar();
+    await t.entrar();
+    const pagar = async (habitacion, dia, monto) => (await t.pedir('POST', '/api/pagos', { habitacion, dias: [dia], monto })).datos.id;
+    const a = await pagar('1/2', '2026-12-10', 10);
+    await pagar('3', '2026-12-10', 20);
+    const b = await pagar('1/2', '2026-12-11', 30);
+    const c = await pagar('1/2', '2026-12-12', 40);
+    await t.pedir('DELETE', '/api/pagos/' + c);
+    const cuarto = '&cuarto=' + encodeURIComponent('1/2');
+    for (const periodo of ['mes=2026-12', 'anio=2026']) {
+      const { datos } = await t.pedir('GET', `/api/pagos?${periodo}${cuarto}`);
+      assert.deepEqual(datos.pagos.map((p) => p.id), [b, a]);
+      assert.equal(datos.total_centimos, 4000);
+    }
+    assert.equal((await t.pedir('GET', '/api/pagos?anio=2026')).datos.pagos.length, 3);
+    assert.equal((await t.pedir('GET', '/api/pagos?anio=2025' + cuarto)).datos.pagos.length, 0);
+    assert.equal((await t.pedir('GET', '/api/pagos?anio=2026&cuarto=99')).estado, 404);
+    for (const mala of ['pagos?anio=26', 'pagos?anio=2026&mes=2026-12', 'pagos', 'estadisticas', 'estadisticas?modo=dia&periodo=2026-12',
+      'estadisticas?modo=mes&periodo=2026', 'estadisticas?modo=anio&periodo=2026-12']) {
+      assert.equal((await t.pedir('GET', '/api/' + mala)).estado, 400, mala);
+    }
   });
 
   test(nombre('rechaza peticiones de escritura desde otro origen'), async () => {

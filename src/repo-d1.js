@@ -123,17 +123,44 @@ export function crearRepoD1(db) {
       }
     },
 
-    async pagos(mes) {
+    // periodo: "AAAA-MM" (un mes) o "AAAA" (un año). cuarto: número de habitación, o null para todas.
+    async pagos(periodo, cuarto = null) {
       await iniciar();
+      if (cuarto !== null) {
+        const hab = await db.prepare('SELECT id FROM habitaciones WHERE numero = ?').bind(cuarto).first();
+        if (!hab) throw new ErrorApp(404, 'Habitación no encontrada');
+      }
       const { results } = await db
         .prepare(`SELECT ${PAGO_COLUMNAS}
                     FROM pagos p JOIN habitaciones h ON h.id = p.habitacion_id
-                   WHERE p.anulado_en IS NULL AND substr(p.fecha_registro, 1, 7) = ?
+                   WHERE p.anulado_en IS NULL AND substr(p.fecha_registro, 1, length(?1)) = ?1
+                     AND (?2 IS NULL OR h.numero = ?2)
                    ORDER BY p.fecha_registro DESC, p.id DESC`)
-        .bind(mes)
+        .bind(periodo, cuarto)
         .all();
       const lista = results.map(formatear);
-      return { mes, total_centimos: lista.reduce((s, p) => s + p.monto_centimos, 0), pagos: lista };
+      return {
+        [periodo.length === 4 ? 'anio' : 'mes']: periodo,
+        total_centimos: lista.reduce((s, p) => s + p.monto_centimos, 0),
+        pagos: lista,
+      };
+    },
+
+    // Total por habitación, de la que más generó a la que menos. Salen todas, aunque tengan 0:
+    // por eso es LEFT JOIN y las condiciones del pago van en el ON y no en un WHERE.
+    async estadisticas(periodo) {
+      await iniciar();
+      const { results } = await db
+        .prepare(`SELECT h.numero, COALESCE(SUM(p.monto_centimos), 0) AS total_centimos
+                    FROM habitaciones h
+                    LEFT JOIN pagos p ON p.habitacion_id = h.id AND p.anulado_en IS NULL
+                                     AND substr(p.fecha_registro, 1, length(?1)) = ?1
+                   GROUP BY h.id
+                   ORDER BY total_centimos DESC, h.orden`)
+        .bind(periodo)
+        .all();
+      const habitaciones = results.map((r) => ({ numero: r.numero, total_centimos: Number(r.total_centimos) }));
+      return { periodo, total_centimos: habitaciones.reduce((s, h) => s + h.total_centimos, 0), habitaciones };
     },
 
     // El DNI solo sale aquí, en el detalle de un pago; las listas no lo incluyen.

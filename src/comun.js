@@ -37,6 +37,10 @@ export function dniInquilino(v) {
   return v;
 }
 
+export function anioValido(s) {
+  return typeof s === 'string' && /^(20\d\d|2100)$/.test(s);
+}
+
 export function mesValido(s) {
   return typeof s === 'string' && /^(20\d\d|2100)-(0[1-9]|1[0-2])$/.test(s);
 }

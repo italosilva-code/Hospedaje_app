@@ -58,6 +58,7 @@ h1 { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
   height: 58px; border: 1px solid var(--borde); border-radius: 16px; background: var(--blanco);
   color: var(--verde); font-size: 17px; font-weight: 700;
 }
+.accesos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .salir { align-self: center; border: 0; background: transparent; color: var(--suave); font-size: 14px; font-weight: 600; min-height: 44px; padding: 0 12px; }
 
 /* Calendario */
@@ -153,12 +154,28 @@ body:has(dialog[open]) { overflow: hidden; }
 .fila:focus-visible { outline-offset: -3px; }
 .fila .izq { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .dia-nombre { display: flex; gap: 8px; min-width: 0; font-size: 13px; }
+.apilada .dia-nombre { flex-direction: column; gap: 4px; }
 .dia-texto { flex-shrink: 0; font-weight: 700; color: var(--verde); }
 .nombre { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--suave); }
 .nombre.sin-datos { color: #75837e; }
 .fila .der { display: flex; flex-shrink: 0; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; }
 .fila .der span { font-size: 20px; color: var(--suave); }
 .vacio-lista { padding: 24px 0; text-align: center; font-size: 15px; color: var(--suave); }
+
+/* Estadísticas */
+.segmentos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 16px; background: #e3ebe8; }
+.segmentos button { height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--suave); font-size: 15px; font-weight: 700; }
+.segmentos button[aria-pressed="true"] { background: var(--blanco); color: var(--verde); box-shadow: 0 1px 4px rgba(21, 35, 31, 0.14); }
+.resumen-periodo { padding: 16px; gap: 4px; font-size: 14px; font-weight: 600; color: var(--suave); }
+.resumen-periodo .periodo { justify-content: space-between; margin-bottom: 8px; color: var(--texto); }
+.resumen-periodo .periodo b { font-size: 17px; }
+.total-grande { font-size: 34px; font-weight: 800; color: var(--texto); font-variant-numeric: tabular-nums; }
+/* Columnas fijas para que todas las barras se midan sobre el mismo ancho. */
+.fila-barra { display: grid; grid-template-columns: 66px minmax(0, 1fr) 92px 8px; gap: 8px; min-height: 52px; padding: 8px 14px; font-size: 14px; }
+.barra { display: block; height: 20px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--verde); }
+.cifra { text-align: right; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cifra.cero { font-weight: 500; color: #75837e; }
+.sigue { font-size: 20px; color: var(--suave); }
 
 /* Detalle */
 .datos { display: flex; flex-direction: column; gap: 16px; padding: 20px; border-radius: 20px; background: var(--blanco); box-shadow: var(--sombra); font-size: 15px; color: var(--suave); }

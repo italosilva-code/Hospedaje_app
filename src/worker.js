@@ -1,6 +1,6 @@
 // Worker de Cloudflare: recibe las peticiones /api/... y responde usando la base de datos D1.
 // La interfaz (public/) la sirve Cloudflare directamente como archivos estáticos.
-import { ErrorApp, hoyLima, fechaValida, mesValido, nombreInquilino, dniInquilino } from './comun.js';
+import { ErrorApp, hoyLima, fechaValida, mesValido, anioValido, nombreInquilino, dniInquilino } from './comun.js';
 import { crearRepoD1 } from './repo-d1.js';
 
 const CABECERAS_SEGURIDAD = {
@@ -150,9 +150,21 @@ async function api(request, env, url, ruta) {
   }
 
   if (ruta === '/api/pagos' && metodo === 'GET') {
+    // ?mes=AAAA-MM o ?anio=AAAA, y opcionalmente &cuarto= para ver una sola habitación.
+    const anio = url.searchParams.get('anio');
     const mes = url.searchParams.get('mes');
-    if (!mesValido(mes)) throw new ErrorApp(400, 'Mes no válido');
-    return responder(200, await repo.pagos(mes));
+    if (anio !== null && mes !== null) throw new ErrorApp(400, 'Elige mes o año, no los dos');
+    if (anio !== null && !anioValido(anio)) throw new ErrorApp(400, 'Año no válido');
+    if (anio === null && !mesValido(mes)) throw new ErrorApp(400, 'Mes no válido');
+    return responder(200, await repo.pagos(anio ?? mes, url.searchParams.get('cuarto')));
+  }
+
+  if (ruta === '/api/estadisticas' && metodo === 'GET') {
+    const modo = url.searchParams.get('modo');
+    const periodo = url.searchParams.get('periodo');
+    if (modo !== 'mes' && modo !== 'anio') throw new ErrorApp(400, 'Modo no válido');
+    if (!(modo === 'mes' ? mesValido(periodo) : anioValido(periodo))) throw new ErrorApp(400, 'Periodo no válido');
+    return responder(200, { modo, ...(await repo.estadisticas(periodo)) });
   }
 
   if (ruta === '/api/pagos' && metodo === 'POST') {
